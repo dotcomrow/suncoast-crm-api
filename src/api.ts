@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { z, ZodError } from "zod";
 import { config } from "./config.js";
@@ -37,6 +38,13 @@ const communicationAudienceBody = z.object({
   cursor: z.string().trim().max(320).optional(),
   limit: z.number().int().min(1).max(500).default(100)
 }).strict();
+const communicationAudienceRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many audience resolution requests; retry later." }
+});
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 app.get("/readyz", async (_req, res) => { try { const result = await pool.query("SELECT to_regclass('crm_operations') AS operations, to_regclass('crm_outbox') AS outbox, to_regclass('crm_custom_object_definitions') AS custom_definitions, to_regclass('crm_custom_object_records') AS custom_records, to_regclass('crm_email_verifications') AS email_verifications, to_regclass('crm_contact_subjects') AS contact_subjects, to_regclass('crm_contact_emails') AS contact_emails, to_regclass('crm_contact_communication_preferences') AS communication_preferences"); const row = result.rows[0]; if (!row?.operations || !row?.outbox || !row?.custom_definitions || !row?.custom_records || !row?.email_verifications || !row?.contact_subjects || !row?.contact_emails || !row?.communication_preferences) throw new Error("CRM schema is not migrated"); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); } });
@@ -48,7 +56,7 @@ app.post("/internal/admin/contacts/provider/:providerId/purge", async (req, res)
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(providerId)) return res.status(400).json({ error: "Invalid provider contact ID" });
   return res.json(await purgeContactByProviderId(providerId));
 });
-app.post("/internal/communication-audiences/resolve", async (req, res) => {
+app.post("/internal/communication-audiences/resolve", communicationAudienceRateLimit, async (req, res) => {
   if (!internalBearerAuthorized(config().PLATFORM_NOTIFICATION_TOKEN, req.header("authorization"))) return res.status(401).json({ error: "Unauthorized" });
   const input = communicationAudienceBody.parse(req.body);
   const resolved = await resolveCommunicationAudience({

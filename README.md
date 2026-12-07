@@ -27,6 +27,8 @@ provider-neutral recipients from verified contact-email state. Marketing and
 operational audiences exclude communication opt-outs; transactional messages
 may include them. Purpose and primary-email filters are applied in the CRM
 facade so notification services do not depend on EspoCRM-specific fields.
+The internal resolver is limited to 120 requests per minute per service source;
+each page may contain up to 500 recipients.
 The deployment manifest enables this external-only workflow with
 `EXTERNAL_SIGNUP_EMAIL_VERIFICATION_ENABLED=true`.
 

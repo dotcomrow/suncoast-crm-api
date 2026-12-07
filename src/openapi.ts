@@ -51,7 +51,8 @@ export function openApiSpec() {
           } } } },
           responses: {
             "200": { description: "Verified recipient page with an opaque continuation cursor." },
-            "401": { description: "Internal service authentication failed." }
+            "401": { description: "Internal service authentication failed." },
+            "429": { description: "Audience resolution rate limit exceeded." }
           }
         }
       },
