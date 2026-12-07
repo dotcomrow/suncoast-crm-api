@@ -21,6 +21,14 @@ verification attempts retain their own idempotency keys. `primary_email=true`
 explicitly promotes an address; otherwise the first address stays primary. Generic
 `POST /v1/contacts` remains suitable for internal integrations and does not send
 email automatically.
+
+The authenticated internal audience resolver returns cursor-paginated,
+provider-neutral recipients from verified contact-email state. Marketing and
+operational audiences exclude communication opt-outs; transactional messages
+may include them. Purpose and primary-email filters are applied in the CRM
+facade so notification services do not depend on EspoCRM-specific fields.
+The internal resolver is limited to 120 requests per minute per service source;
+each page may contain up to 500 recipients.
 The deployment manifest enables this external-only workflow with
 `EXTERNAL_SIGNUP_EMAIL_VERIFICATION_ENABLED=true`.
 
@@ -37,7 +45,8 @@ subject mappings, email-address and verification rows, custom records,
 operations, outbox rows, entity, and cache entry. It then removes related
 `CContactEmail` records and the EspoCRM Contact. The action is protected by a
 dedicated internal token generated in Vault and is not available to regular CRM
-users. Use normal **Remove** when recreation and replay-state cleanup are not
+users. Purge attempts are additionally limited to 10 per minute. Use normal
+**Remove** when recreation and replay-state cleanup are not
 required.
 
 ## EspoCRM provider

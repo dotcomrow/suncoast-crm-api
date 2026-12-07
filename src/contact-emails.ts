@@ -176,3 +176,36 @@ export async function setContactEmailCommunicationsPreference(
     return result.rows.map(state);
   });
 }
+
+export async function resolveCommunicationAudience(input: {
+  tenantId: string;
+  messageClass: "marketing" | "operational" | "transactional";
+  purposes: string[];
+  primaryOnly: boolean;
+  cursor?: string;
+  limit: number;
+}): Promise<{ recipients: Array<{ contact_id: string; email: string; locale: string }>; next_cursor: string | null }> {
+  const result = await pool.query(
+    `SELECT DISTINCT ON (normalized_email)
+       entity_id, email, normalized_email
+     FROM crm_contact_emails
+     WHERE tenant_id=$1
+       AND status='verified'
+       AND ($2::boolean = false OR is_primary)
+       AND (cardinality($3::text[]) = 0 OR purpose = ANY($3::text[]))
+       AND ($4::text = 'transactional' OR communications_opt_out = false)
+       AND ($5::text IS NULL OR normalized_email > $5)
+     ORDER BY normalized_email, is_primary DESC, verified_at DESC NULLS LAST, created_at
+     LIMIT $6`,
+    [input.tenantId, input.primaryOnly, input.purposes, input.messageClass, input.cursor ?? null, input.limit + 1]
+  );
+  const rows = result.rows.slice(0, input.limit);
+  return {
+    recipients: rows.map((row) => ({
+      contact_id: String(row.entity_id),
+      email: String(row.email),
+      locale: "en"
+    })),
+    next_cursor: result.rows.length > input.limit ? String(rows.at(-1)?.normalized_email ?? "") || null : null
+  };
+}

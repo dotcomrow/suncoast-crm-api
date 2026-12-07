@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { config } from "./config.js";
 import { pool } from "./db.js";
 import { openApiSpec } from "./openapi.js";
@@ -11,9 +12,9 @@ import { assertContact, assertCustomRecordCardinality, customRecordBody, customR
 import { aiBody, contactCommunicationPreferenceBody, entityBody, externalContactOperationIdempotencyKey, externalContactProperties, externalContactSignupBody, externalContactSubjectId, updateBody } from "./validation.js";
 import { entityTypes, type EntityType } from "./types.js";
 import { createEmailVerification, emailVerificationBody, expireDueEmailVerifications, getEmailVerification } from "./email-verifications.js";
-import { resolveContactSubject, setContactEmailCommunicationsPreference } from "./contact-emails.js";
+import { resolveCommunicationAudience, resolveContactSubject, setContactEmailCommunicationsPreference } from "./contact-emails.js";
 import { purgeContactByProviderId } from "./contact-purge.js";
-import { contactPurgeAuthorized } from "./internal-auth.js";
+import { internalBearerAuthorized } from "./internal-auth.js";
 import { disconnectProducer } from "./kafka.js";
 import { providerFor } from "./providers/registry.js";
 
@@ -27,16 +28,61 @@ const headers = (req: Request) => {
 };
 const tenant = () => config().CRM_TENANT_ID;
 const queuedResponse = (result: { id: string; status: string; duplicate: boolean }) => ({ operation_id: result.id, status: result.status, duplicate: result.duplicate, status_url: `${config().OPENAPI_SERVER_URL.replace(/\/$/, "")}/v1/operations/${result.id}` });
+const communicationAudienceBody = z.object({
+  audience_key: z.string().trim().min(1).max(128).default("all_verified"),
+  message_class: z.enum(["marketing", "operational", "transactional"]).default("marketing"),
+  filters: z.object({
+    purposes: z.array(z.string().trim().min(1).max(64)).max(25).default([]),
+    primary_only: z.boolean().default(true)
+  }).default({ purposes: [], primary_only: true }),
+  cursor: z.string().trim().max(320).optional(),
+  limit: z.number().int().min(1).max(500).default(100)
+}).strict();
+const communicationAudienceRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many audience resolution requests; retry later." }
+});
+const contactPurgeRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many contact purge attempts; retry later." }
+});
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 app.get("/readyz", async (_req, res) => { try { const result = await pool.query("SELECT to_regclass('crm_operations') AS operations, to_regclass('crm_outbox') AS outbox, to_regclass('crm_custom_object_definitions') AS custom_definitions, to_regclass('crm_custom_object_records') AS custom_records, to_regclass('crm_email_verifications') AS email_verifications, to_regclass('crm_contact_subjects') AS contact_subjects, to_regclass('crm_contact_emails') AS contact_emails, to_regclass('crm_contact_communication_preferences') AS communication_preferences"); const row = result.rows[0]; if (!row?.operations || !row?.outbox || !row?.custom_definitions || !row?.custom_records || !row?.email_verifications || !row?.contact_subjects || !row?.contact_emails || !row?.communication_preferences) throw new Error("CRM schema is not migrated"); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); } });
 app.get("/openapi.json", (_req, res) => res.json(openApiSpec()));
-app.post("/internal/admin/contacts/provider/:providerId/purge", async (req, res) => {
-  if (!contactPurgeAuthorized(config().CONTACT_PURGE_TOKEN, req.header("authorization"))) return res.status(401).json({ error: "Unauthorized" });
+app.post("/internal/admin/contacts/provider/:providerId/purge", contactPurgeRateLimit, async (req, res) => {
+  if (!internalBearerAuthorized(config().CONTACT_PURGE_TOKEN, req.header("authorization"))) return res.status(401).json({ error: "Unauthorized" });
   if (req.body?.confirmation !== "PURGE") return res.status(400).json({ error: "confirmation must be PURGE" });
-  const providerId = req.params.providerId!;
+  const providerIdValue = req.params.providerId;
+  const providerId = Array.isArray(providerIdValue) ? providerIdValue[0] ?? "" : providerIdValue ?? "";
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(providerId)) return res.status(400).json({ error: "Invalid provider contact ID" });
   return res.json(await purgeContactByProviderId(providerId));
+});
+app.post("/internal/communication-audiences/resolve", communicationAudienceRateLimit, async (req, res) => {
+  if (!internalBearerAuthorized(config().PLATFORM_NOTIFICATION_TOKEN, req.header("authorization"))) return res.status(401).json({ error: "Unauthorized" });
+  const input = communicationAudienceBody.parse(req.body);
+  const resolved = await resolveCommunicationAudience({
+    tenantId: tenant(),
+    messageClass: input.message_class,
+    purposes: input.filters.purposes,
+    primaryOnly: input.filters.primary_only,
+    cursor: input.cursor,
+    limit: input.limit
+  });
+  return res.json({
+    ok: true,
+    audience_key: input.audience_key,
+    message_class: input.message_class,
+    count: resolved.recipients.length,
+    recipients: resolved.recipients,
+    next_cursor: resolved.next_cursor
+  });
 });
 app.get("/v1/operations/:operationId", async (req, res) => { const value = await getOperation(tenant(), req.params.operationId!); value ? res.json(value) : res.status(404).json({ error: "Operation not found" }); });
 app.post("/v1/email-verifications", async (req, res) => { const h = headers(req); const body = emailVerificationBody.parse(req.body); const value = await createEmailVerification(body.email, body.purpose, h.idempotencyKey); res.status(value.duplicate ? 200 : 202).json(value); });

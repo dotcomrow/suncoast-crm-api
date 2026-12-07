@@ -32,6 +32,30 @@ export function openApiSpec() {
     openapi: "3.0.3", info: { title: "Suncoast CRM API", version: "1.0.0", description: "Stable provider-neutral CRM contract. Writes are durable asynchronous operations." },
     servers: [{ url: config().OPENAPI_SERVER_URL }], security: [{ bearerAuth: [] }], tags: [{ name: "CRM" }, { name: "Email Verification" }, { name: "Custom Objects" }, { name: "Operations" }, { name: "AI" }],
     paths: {
+      "/internal/communication-audiences/resolve": {
+        post: {
+          tags: ["CRM"],
+          operationId: "resolveCommunicationAudience",
+          summary: "Resolve verified, preference-aware recipients for an internal communication campaign.",
+          requestBody: { required: true, content: { "application/json": { schema: {
+            type: "object", required: ["audience_key"], additionalProperties: false, properties: {
+              audience_key: { type: "string", maxLength: 128 },
+              message_class: { type: "string", enum: ["marketing", "operational", "transactional"], default: "marketing" },
+              filters: { type: "object", additionalProperties: false, properties: {
+                purposes: { type: "array", maxItems: 25, items: { type: "string" } },
+                primary_only: { type: "boolean", default: true }
+              } },
+              cursor: { type: "string", maxLength: 320 },
+              limit: { type: "integer", minimum: 1, maximum: 500, default: 100 }
+            }
+          } } } },
+          responses: {
+            "200": { description: "Verified recipient page with an opaque continuation cursor." },
+            "401": { description: "Internal service authentication failed." },
+            "429": { description: "Audience resolution rate limit exceeded." }
+          }
+        }
+      },
       "/v1/email-verifications": {
         post: { tags: ["Email Verification"], operationId: "requestExternalEmailVerification", summary: "Send a confirmation email for an external signup", parameters: [idempotency], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/EmailVerificationRequest" } } } }, responses: { "202": { description: "Confirmation email accepted", content: { "application/json": { schema: { $ref: "#/components/schemas/EmailVerification" } } } }, "200": { description: "Idempotent duplicate" }, "409": { $ref: "#/components/responses/Error" } } }
       },
