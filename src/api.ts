@@ -45,14 +45,22 @@ const communicationAudienceRateLimit = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many audience resolution requests; retry later." }
 });
+const contactPurgeRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many contact purge attempts; retry later." }
+});
 
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 app.get("/readyz", async (_req, res) => { try { const result = await pool.query("SELECT to_regclass('crm_operations') AS operations, to_regclass('crm_outbox') AS outbox, to_regclass('crm_custom_object_definitions') AS custom_definitions, to_regclass('crm_custom_object_records') AS custom_records, to_regclass('crm_email_verifications') AS email_verifications, to_regclass('crm_contact_subjects') AS contact_subjects, to_regclass('crm_contact_emails') AS contact_emails, to_regclass('crm_contact_communication_preferences') AS communication_preferences"); const row = result.rows[0]; if (!row?.operations || !row?.outbox || !row?.custom_definitions || !row?.custom_records || !row?.email_verifications || !row?.contact_subjects || !row?.contact_emails || !row?.communication_preferences) throw new Error("CRM schema is not migrated"); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); } });
 app.get("/openapi.json", (_req, res) => res.json(openApiSpec()));
-app.post("/internal/admin/contacts/provider/:providerId/purge", async (req, res) => {
+app.post("/internal/admin/contacts/provider/:providerId/purge", contactPurgeRateLimit, async (req, res) => {
   if (!internalBearerAuthorized(config().CONTACT_PURGE_TOKEN, req.header("authorization"))) return res.status(401).json({ error: "Unauthorized" });
   if (req.body?.confirmation !== "PURGE") return res.status(400).json({ error: "confirmation must be PURGE" });
-  const providerId = req.params.providerId!;
+  const providerIdValue = req.params.providerId;
+  const providerId = Array.isArray(providerIdValue) ? providerIdValue[0] ?? "" : providerIdValue ?? "";
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(providerId)) return res.status(400).json({ error: "Invalid provider contact ID" });
   return res.json(await purgeContactByProviderId(providerId));
 });

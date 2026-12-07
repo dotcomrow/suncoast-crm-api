@@ -45,7 +45,8 @@ subject mappings, email-address and verification rows, custom records,
 operations, outbox rows, entity, and cache entry. It then removes related
 `CContactEmail` records and the EspoCRM Contact. The action is protected by a
 dedicated internal token generated in Vault and is not available to regular CRM
-users. Use normal **Remove** when recreation and replay-state cleanup are not
+users. Purge attempts are additionally limited to 10 per minute. Use normal
+**Remove** when recreation and replay-state cleanup are not
 required.
 
 ## EspoCRM provider
