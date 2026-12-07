@@ -21,6 +21,12 @@ verification attempts retain their own idempotency keys. `primary_email=true`
 explicitly promotes an address; otherwise the first address stays primary. Generic
 `POST /v1/contacts` remains suitable for internal integrations and does not send
 email automatically.
+
+The authenticated internal audience resolver returns cursor-paginated,
+provider-neutral recipients from verified contact-email state. Marketing and
+operational audiences exclude communication opt-outs; transactional messages
+may include them. Purpose and primary-email filters are applied in the CRM
+facade so notification services do not depend on EspoCRM-specific fields.
 The deployment manifest enables this external-only workflow with
 `EXTERNAL_SIGNUP_EMAIL_VERIFICATION_ENABLED=true`.
 
