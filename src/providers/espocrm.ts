@@ -211,9 +211,23 @@ export class EspoCrmProvider implements CrmProvider {
     this.ensureSupported(entity);
     const existing = await this.findByIdempotencyKey(type, entity.id);
     if (existing) return await this.update(type, existing.id, entity);
+
+    const properties = this.properties(type, entity.properties);
+    if (type === "activities" && properties.assignedUserId == null) {
+      // EspoCRM requires an assignee on Tasks created by the integration.
+      const account = await this.request<{ id?: string; user?: { id?: string } }>("App/user", {
+        signal: AbortSignal.timeout(8000)
+      });
+      const assigneeId = account.user?.id ?? account.id;
+      if (typeof assigneeId !== "string" || !assigneeId) {
+        throw new ProviderError("EspoCRM integration user ID is unavailable for Task assignment", true, 502);
+      }
+      properties.assignedUserId = assigneeId;
+    }
+
     const record = await this.request<EspoRecord>(entityNames[type], {
       method: "POST",
-      body: JSON.stringify({ ...this.properties(type, entity.properties), [this.idempotencyField]: entity.id })
+      body: JSON.stringify({ ...properties, [this.idempotencyField]: entity.id })
     });
     return this.result(record);
   }
