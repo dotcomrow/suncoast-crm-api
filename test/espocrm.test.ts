@@ -148,3 +148,49 @@ test("EspoCRM adapter classifies throttling as retryable", async (t) => {
     (error: unknown) => error instanceof Error && "retryable" in error && error.retryable === true
   );
 });
+
+test("platform email results create native Email history without sending or duplicating the message", async (t) => {
+  const provider = new EspoCrmProvider("key", "https://crm.example.test", "cSuncoastCrmId");
+  const event = {
+    schema_version: 1 as const, type: "platform.notification.email.result" as const,
+    request_id: "52765346-1a3f-4c7e-a53b-564f74ac41be",
+    recipient: "pat@example.com", subject: "Your Signal preview subscription has ended",
+    status: "sent" as const, provider_message_id: "<id@example.com>",
+    event_key: "billing.signal.preview.subscription_canceled", template_key: "signal.preview.cancellation",
+    source: "platform-billing-preview", release_channel: "preview", occurred_at: "2026-12-16T18:39:54.000Z",
+  };
+  const writes: Array<{ method?: string; record: Record<string, unknown> }> = [];
+  let status: string | undefined;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const request = new URL(String(url));
+    if (request.pathname.endsWith("/Contact")) {
+      assert.equal(request.searchParams.get("where[0][value]"), event.recipient);
+      return Response.json({ list: [{ id: "contact-1" }] });
+    }
+    if (!options?.method) {
+      assert.equal(request.searchParams.get("where[0][attribute]"), "cSuncoastCrmId");
+      return Response.json({ list: status ? [{ id: "email-1", status }] : [] });
+    }
+    const record = JSON.parse(String(options.body));
+    status = record.status;
+    writes.push({ method: options.method, record });
+    return Response.json({ id: "email-1", status });
+  });
+
+  await provider.archiveEmail({ ...event, status: "failed", provider_message_id: "" }, "sender@example.com");
+  await provider.archiveEmail(event, "sender@example.com");
+  await provider.archiveEmail(event, "sender@example.com");
+  await provider.archiveEmail({ ...event, status: "failed" }, "sender@example.com");
+
+  assert.deepEqual(writes.map(({ method, record }) => [method, record.status]), [["POST", "Failed"], ["PUT", "Sent"]]);
+  const sent = writes[1]!.record;
+  assert.equal(sent.name, event.subject);
+  assert.equal(sent.from, "sender@example.com");
+  assert.equal(sent.to, event.recipient);
+  assert.equal(sent.parentId, "contact-1");
+  assert.equal(sent.parentType, "Contact");
+  assert.equal(sent.dateSent, "2026-12-16 18:39:54");
+  assert.match(String(sent.body), /Environment: preview/);
+  assert.match(String(sent.body), /Provider message ID: <id@example.com>/);
+  assert.equal(sent.cSuncoastCrmId, writes[0]!.record.cSuncoastCrmId);
+});

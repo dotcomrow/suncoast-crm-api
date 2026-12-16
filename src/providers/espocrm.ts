@@ -2,6 +2,7 @@ import type { CrmEntity, EntityType, ProviderWriteResult } from "../types.js";
 import type { CrmProvider, ListOptions } from "./provider.js";
 import { ProviderError } from "./provider.js";
 import type { ContactEmailState } from "../contact-emails.js";
+import { emailHistoryId, type EmailHistoryEvent } from "../email-history.js";
 
 interface EspoRecord { id: string; [key: string]: unknown; }
 interface EspoEmailAddress { emailAddress: string; primary?: boolean; optOut?: boolean; invalid?: boolean; }
@@ -97,7 +98,9 @@ export class EspoCrmProvider implements CrmProvider {
       "where[0][value]": value,
       select
     });
-    const page = await this.request<{ list?: EspoRecord[] }>(`${entityType}?${query}`);
+    const page = await this.request<{ list?: EspoRecord[] }>(`${entityType}?${query}`, {
+      signal: AbortSignal.timeout(8000),
+    });
     return page.list?.[0] ?? null;
   }
 
@@ -146,6 +149,48 @@ export class EspoCrmProvider implements CrmProvider {
       ? await this.request<EspoRecord>(`CContactEmail/${encodeURIComponent(existingProjection.id)}`, { method: "PUT", body: JSON.stringify(projection) })
       : await this.request<EspoRecord>("CContactEmail", { method: "POST", body: JSON.stringify(projection) });
     return this.result(record);
+  }
+
+  async archiveEmail(event: EmailHistoryEvent, sender: string): Promise<void> {
+    const key = emailHistoryId(event);
+    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId");
+    const status = event.status === "sent" ? "Sent" : "Failed";
+    if (existing?.status === status || existing?.status === "Sent") return;
+
+    const match = new URLSearchParams({
+      maxSize: "2",
+      "where[0][type]": "equals",
+      "where[0][attribute]": "emailAddress",
+      "where[0][value]": event.recipient,
+      select: "id",
+    });
+    const contacts = (await this.request<{ list?: EspoRecord[] }>(`Contact?${match}`, {
+      signal: AbortSignal.timeout(8000),
+    })).list ?? [];
+    const record = {
+      [this.idempotencyField]: key,
+      name: event.subject.trim() || "Platform notification",
+      from: sender,
+      to: event.recipient,
+      status,
+      dateSent: new Date(event.occurred_at).toISOString().slice(0, 19).replace("T", " "),
+      isHtml: false,
+      body: [
+        event.status === "sent" ? "Accepted by the email provider." : "Email send failed.",
+        event.release_channel && `Environment: ${event.release_channel}`,
+        event.event_key && `Event: ${event.event_key}`,
+        event.template_key && `Template: ${event.template_key}`,
+        event.source && `Source: ${event.source}`,
+        `Notification request: ${event.request_id}`,
+        event.provider_message_id && `Provider message ID: ${event.provider_message_id}`,
+      ].filter(Boolean).join("\n"),
+      ...(contacts.length === 1 && !existing?.parentId ? { parentType: "Contact", parentId: contacts[0]!.id } : {}),
+    };
+    await this.request(existing ? `Email/${encodeURIComponent(existing.id)}` : "Email", {
+      method: existing ? "PUT" : "POST",
+      body: JSON.stringify(record),
+      signal: AbortSignal.timeout(8000),
+    });
   }
 
   async create(type: EntityType, entity: CrmEntity): Promise<ProviderWriteResult> {

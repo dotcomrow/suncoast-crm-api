@@ -82,7 +82,7 @@ spec:
               # EspoCRM adds the `c` prefix when creating a field on a native
               # entity, so `suncoastCrmId` becomes `cSuncoastCrmId`.
               request GET /Metadata /tmp/metadata.json
-              for entity in Contact Account Opportunity Task; do
+              for entity in Contact Account Opportunity Task Email; do
                 field_type="$(jq -r --arg entity "$entity" \
                   '.entityDefs[$entity].fields.cSuncoastCrmId.type // empty' /tmp/metadata.json)"
                 if [ -z "$field_type" ]; then
@@ -245,7 +245,8 @@ spec:
                 "Contact":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
                 "CContactEmail":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
                 "Opportunity":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
-                "Task":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"}
+                "Task":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
+                "Email":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"no"}
               }'
 
               if [ -z "$role_id" ]; then

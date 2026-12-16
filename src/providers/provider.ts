@@ -1,3 +1,4 @@
+import type { EmailHistoryEvent } from "../email-history.js";
 import type { CrmEntity, EntityType, ProviderWriteResult } from "../types.js";
 import type { CustomFieldDefinition, CustomObjectDefinition, CustomObjectDefinitionInput } from "../custom-objects.js";
 import type { ContactEmailState } from "../contact-emails.js";
@@ -5,6 +6,7 @@ import type { ContactEmailState } from "../contact-emails.js";
 export interface ListOptions { cursor?: string; limit: number; }
 
 export interface CrmProvider {
+  archiveEmail?(event: EmailHistoryEvent, sender: string): Promise<void>;
   readonly name: string;
   create(type: EntityType, entity: CrmEntity): Promise<ProviderWriteResult>;
   update(type: EntityType, providerId: string, entity: CrmEntity): Promise<ProviderWriteResult>;
