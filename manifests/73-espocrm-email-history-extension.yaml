@@ -57,10 +57,12 @@ data:
             $name = $data->name ?? '';
             $summary = $data->body ?? '';
             $dateSent = $data->dateSent ?? '';
+            $releaseChannel = $data->cReleaseChannel ?? null;
             if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D', $key) ||
                 !filter_var($sender, FILTER_VALIDATE_EMAIL) || ($data->from ?? null) !== $sender ||
                 !is_string($recipient) || strlen($recipient) > 254 || !filter_var($recipient, FILTER_VALIDATE_EMAIL) ||
                 !in_array($status, ['Sent', 'Failed'], true) ||
+                ($releaseChannel !== null && !in_array($releaseChannel, ['preview', 'production'], true)) ||
                 !is_string($name) || $name === '' || mb_strlen($name) > 255 ||
                 !is_string($summary) || strlen($summary) > 4096 ||
                 !is_string($dateSent) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $dateSent)) {
@@ -103,8 +105,13 @@ data:
                 $email->set(['parentType' => 'Contact', 'parentId' => $id]);
             }
 
+            $markChannel = $releaseChannel !== null && !$email->get('cReleaseChannel');
+            if ($markChannel) {
+                $email->set('cReleaseChannel', $releaseChannel);
+            }
+
             // Repository persistence records the outcome. The mail-sending service is never called.
-            if (!$keepResult || $linkContact) {
+            if (!$keepResult || $linkContact || $markChannel) {
                 $this->entityManager->saveEntity($email);
             }
             return ResponseComposer::json(['id' => $email->getId(), 'status' => $email->getStatus()]);

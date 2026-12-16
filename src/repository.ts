@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { normalizeReleaseChannel, type ReleaseChannel } from "./release-channel.js";
 import { isDeepStrictEqual } from "node:util";
 import type pg from "pg";
 import { config } from "./config.js";
@@ -44,7 +45,8 @@ export async function queueOperation(input: QueueInput): Promise<{ id: string; s
       const row = existing.rows[0];
       if (!row) throw new Error("Idempotency conflict could not be resolved");
       const sameTarget = input.action === "create" || row.entity_id === (input.entityId ?? null);
-      if (input.retryFailed && row.status === "failed" && row.action === input.action && row.entity_type === (input.entityType ?? null) && sameTarget) {
+      const originCompatible = row.request.release_channel === undefined || row.request.release_channel === input.payload.release_channel;
+      if (input.retryFailed && row.status === "failed" && row.action === input.action && row.entity_type === (input.entityType ?? null) && sameTarget && originCompatible) {
         const entityId = row.entity_id ?? input.entityId;
         const command: CrmCommand = {
           schemaVersion: 1, id: commandId, operationId: row.id, tenantId: input.tenantId, provider: input.provider,
@@ -63,7 +65,11 @@ export async function queueOperation(input: QueueInput): Promise<{ id: string; s
         );
         return { id: row.id, status: "queued", entityId, duplicate: true };
       }
-      if (row.action !== input.action || row.entity_type !== (input.entityType ?? null) || !sameTarget || !isDeepStrictEqual(row.request, input.payload)) {
+      const { release_channel, ...unscopedPayload } = input.payload;
+      const legacyReplay = input.action === "create" && release_channel !== undefined
+        && row.request.release_channel === undefined && isDeepStrictEqual(row.request, unscopedPayload);
+      if (row.action !== input.action || row.entity_type !== (input.entityType ?? null) || !sameTarget ||
+          (!legacyReplay && !isDeepStrictEqual(row.request, input.payload))) {
         throw Object.assign(new Error("Idempotency-Key was already used for a different request"), { status: 409 });
       }
       return { id: row.id, status: row.status, entityId: row.entity_id ?? undefined, duplicate: true };
@@ -175,6 +181,7 @@ function entityResponse(row: Record<string, unknown>) {
   return {
     id: row.id, type: row.entity_type, provider: row.provider, provider_id: row.provider_id,
     properties: row.properties, associations: row.associations, version: Number(row.version),
+    release_channel: normalizeReleaseChannel((row.properties as Record<string, unknown> | undefined)?.release_channel) ?? null,
     created_at: row.created_at, updated_at: row.updated_at
   };
 }
@@ -200,11 +207,14 @@ export async function getEntity(tenantId: string, type: EntityType, id: string) 
   if (value) await cacheSet(key, value);
   return value;
 }
-export async function listEntities(tenantId: string, type: EntityType, limit: number, cursor?: string) {
+export async function listEntities(tenantId: string, type: EntityType, limit: number, cursor?: string, channel?: ReleaseChannel) {
   const params: unknown[] = [tenantId, type, limit + 1];
-  const cursorClause = cursor ? "AND id > $4" : "";
-  if (cursor) params.push(cursor);
-  const result = await pool.query(`SELECT * FROM crm_entities WHERE tenant_id=$1 AND entity_type=$2 AND deleted_at IS NULL ${cursorClause} ORDER BY id LIMIT $3`, params);
+  const cursorClause = cursor ? `AND id > $${params.push(cursor)}` : "";
+  const channelClause = channel ? `AND properties->>'release_channel' = $${params.push(channel)}` : "";
+  const result = await pool.query(
+    `SELECT * FROM crm_entities WHERE tenant_id=$1 AND entity_type=$2 AND deleted_at IS NULL
+     ${cursorClause} ${channelClause} ORDER BY id LIMIT $3`, params
+  );
   const hasMore = result.rows.length > limit;
   const rows = result.rows.slice(0, limit);
   const items = rows.map(entityResponse);

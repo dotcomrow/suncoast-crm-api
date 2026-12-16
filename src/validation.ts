@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { releaseChannelSchema } from "./release-channel.js";
 import { entityTypes } from "./types.js";
 
 export function externalContactSubjectId(subjectId: string | undefined, email: string): string {
@@ -34,7 +35,8 @@ export function externalContactProperties(properties: Record<string, unknown>, s
 
 export const entityBody = z.object({
   properties: z.record(z.string(), z.unknown()).default({}),
-  associations: z.record(z.string(), z.array(z.string())).default({})
+  associations: z.record(z.string(), z.array(z.string())).default({}),
+  release_channel: releaseChannelSchema.optional()
 });
 export const externalContactSignupBody = entityBody.extend({
   purpose: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/).default("external-signup"),
@@ -49,7 +51,7 @@ export const contactCommunicationPreferenceBody = z.object({
   email: z.string().trim().email().max(320).transform((value) => value.toLowerCase()),
   communications_opt_out: z.boolean()
 });
-export const updateBody = entityBody.partial().refine((value) => Object.keys(value).length > 0, "At least one field is required");
+export const updateBody = entityBody.omit({ release_channel: true }).partial().refine((value) => Object.keys(value).length > 0, "At least one field is required");
 export const aiBody = z.object({
   entity_type: z.enum(entityTypes),
   entity_id: z.string().uuid()

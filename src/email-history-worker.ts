@@ -12,6 +12,7 @@ import { ProviderError, type CrmProvider } from "./providers/provider.js";
 import { providerFor } from "./providers/registry.js";
 import { getOperation, queueOperation } from "./repository.js";
 import { externalContactProperties, externalContactSubjectId } from "./validation.js";
+import { normalizeReleaseChannel } from "./release-channel.js";
 
 async function resolveHistoryContact(
   client: PoolClient,
@@ -25,6 +26,7 @@ async function resolveHistoryContact(
 
   const tenantId = config().CRM_TENANT_ID;
   const email = event.recipient;
+  const releaseChannel = normalizeReleaseChannel(event.release_channel);
   const subjectId = externalContactSubjectId(undefined, email);
   const entityId = await reserveEmailHistoryContact(tenantId, subjectId, email);
   if (!entityId) return { id: null };
@@ -45,8 +47,9 @@ async function resolveHistoryContact(
       properties: { ...externalContactProperties({ email }, subjectId), email },
       associations: {},
       only_if_missing: true,
+      ...(releaseChannel ? { release_channel: releaseChannel } : {}),
     },
-    idempotencyKey: `email-history-contact:${entityId}:${addressKey}`,
+    idempotencyKey: `email-history-contact:${entityId}:${addressKey}${releaseChannel ? `:${releaseChannel}` : ""}`,
     correlationId: event.request_id,
   });
 
@@ -102,7 +105,7 @@ export function startEmailHistoryConsumer(): { stop(): Promise<void> } | undefin
               return contact.id;
             });
             if (contactId && event.data.event_key !== confirmationTemplate && event.data.template_key !== confirmationTemplate) {
-              await queueHistoryEmailVerification(client, event.data.recipient, contactId);
+              await queueHistoryEmailVerification(client, event.data.recipient, contactId, normalizeReleaseChannel(event.data.release_channel));
             }
             return creationFailed;
           });
