@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { config } from "./config.js";
+import { startEmailHistoryConsumer } from "./email-history-worker.js";
 import { inTransaction, pool } from "./db.js";
 import { disconnectProducer, kafka, producer } from "./kafka.js";
 import { summarize } from "./ollama.js";
@@ -244,13 +245,14 @@ async function shutdown(): Promise<void> {
   clearInterval(pendingRecoveryTimer);
   healthServer.close();
   await consumer.disconnect().catch(() => undefined);
+  await emailHistory?.stop();
   await disconnectProducer();
   await pool.end();
   process.exit(0);
 }
-for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => void shutdown());
-
 await recoverExpiredClaims();
+const emailHistory = startEmailHistoryConsumer();
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => void shutdown());
 await runConsumerLoop({
   connect: () => consumer.connect(),
   subscribe: () => consumer.subscribe({ topics: commandTopics(), fromBeginning: false }),
