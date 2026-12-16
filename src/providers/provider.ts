@@ -6,7 +6,8 @@ import type { ContactEmailState } from "../contact-emails.js";
 export interface ListOptions { cursor?: string; limit: number; }
 
 export interface CrmProvider {
-  archiveEmail?(event: EmailHistoryEvent, sender: string): Promise<void>;
+  findEmailContacts?(email: string): Promise<string[]>;
+  archiveEmail?(event: EmailHistoryEvent, sender: string, resolveContact: () => Promise<string | null>): Promise<void>;
   readonly name: string;
   create(type: EntityType, entity: CrmEntity): Promise<ProviderWriteResult>;
   update(type: EntityType, providerId: string, entity: CrmEntity): Promise<ProviderWriteResult>;

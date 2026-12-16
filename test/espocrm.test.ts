@@ -161,6 +161,7 @@ test("platform email results create native Email history without sending or dupl
   };
   const writes: Array<{ method?: string; record: Record<string, unknown> }> = [];
   let status: string | undefined;
+  let parentId: string | undefined;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const request = new URL(String(url));
     if (request.pathname.endsWith("/Contact")) {
@@ -169,27 +170,37 @@ test("platform email results create native Email history without sending or dupl
     }
     if (!options?.method) {
       assert.equal(request.searchParams.get("where[0][attribute]"), "cSuncoastCrmId");
-      return Response.json({ list: status ? [{ id: "email-1", status }] : [] });
+      return Response.json({ list: status ? [{ id: "email-1", status, parentId }] : [] });
     }
     assert.equal(request.pathname, "/api/v1/PlatformEmailHistory");
     const record = JSON.parse(String(options.body));
-    status = record.status;
+    if (status !== "Sent") status = record.status;
+    parentId ??= record.parentId;
     writes.push({ method: options.method, record });
     return Response.json({ id: "email-1", status });
   });
 
-  await provider.archiveEmail({ ...event, status: "failed", provider_message_id: "" }, "sender@example.com");
-  await provider.archiveEmail(event, "sender@example.com");
-  await provider.archiveEmail(event, "sender@example.com");
-  await provider.archiveEmail({ ...event, status: "failed" }, "sender@example.com");
+  await provider.archiveEmail({ ...event, status: "failed", provider_message_id: "" }, "sender@example.com", async () => null);
+  await provider.archiveEmail(event, "sender@example.com", async () => null);
+  const [contactId] = await provider.findEmailContacts(event.recipient);
+  assert.equal(contactId, "contact-1");
+  await provider.archiveEmail({ ...event, status: "failed" }, "sender@example.com", async () => contactId!);
+  await provider.archiveEmail(event, "sender@example.com", async () => contactId!);
+  await provider.archiveEmail(event, "sender@example.com", async () => assert.fail("An existing contact link must be kept"));
 
-  assert.deepEqual(writes.map(({ method, record }) => [method, record.status]), [["POST", "Failed"], ["POST", "Sent"]]);
+  assert.deepEqual(writes.map(({ method, record }) => [method, record.status]), [
+    ["POST", "Failed"], ["POST", "Sent"], ["POST", "Failed"],
+  ]);
+  assert.equal(status, "Sent");
+  assert.equal(parentId, "contact-1");
+  assert.equal(writes[2]!.record.cSuncoastCrmId, writes[1]!.record.cSuncoastCrmId);
+  assert.equal(writes[2]!.record.parentId, "contact-1");
   const sent = writes[1]!.record;
   assert.equal(sent.name, event.subject);
   assert.equal(sent.from, "sender@example.com");
   assert.equal(sent.to, event.recipient);
-  assert.equal(sent.parentId, "contact-1");
-  assert.equal(sent.parentType, "Contact");
+  assert.equal(sent.parentId, undefined);
+  assert.equal(writes[2]!.record.parentType, "Contact");
   assert.equal(sent.dateSent, "2026-12-16 18:39:54");
   assert.match(String(sent.body), /Environment: preview/);
   assert.match(String(sent.body), /Provider message ID: <id@example.com>/);
