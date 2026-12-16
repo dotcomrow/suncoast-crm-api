@@ -73,10 +73,8 @@ data:
 
             $repository = $this->entityManager->getRDBRepositoryByClass(Email::class);
             $email = $repository->where(['cSuncoastCrmId' => $key])->findOne();
-            if ($email && in_array($email->getStatus(), [$status, 'Sent'], true)) {
-                return ResponseComposer::json(['id' => $email->getId(), 'status' => $email->getStatus()]);
-            }
-            if ($email && $email->getStatus() !== 'Failed') {
+            $keepResult = $email && in_array($email->getStatus(), [$status, 'Sent'], true);
+            if ($email && !$keepResult && $email->getStatus() !== 'Failed') {
                 throw new BadRequest('Existing record is not a platform email result.');
             }
             $email ??= $this->entityManager->getNewEntity(Email::ENTITY_TYPE);
@@ -84,15 +82,18 @@ data:
                 throw new BadRequest('Cannot archive the configured email result.');
             }
 
-            $email->set([
-                'cSuncoastCrmId' => $key,
-                'name' => $name,
-                'status' => $status,
-                'dateSent' => $dateSent,
-                'body' => $summary,
-            ]);
-            $email->setIsPlain()->setBodyPlain($summary)->setFromAddress($sender)->setToAddressList([$recipient]);
-            if (isset($data->parentId) && !$email->getParentId()) {
+            if (!$keepResult) {
+                $email->set([
+                    'cSuncoastCrmId' => $key,
+                    'name' => $name,
+                    'status' => $status,
+                    'dateSent' => $dateSent,
+                    'body' => $summary,
+                ]);
+                $email->setIsPlain()->setBodyPlain($summary)->setFromAddress($sender)->setToAddressList([$recipient]);
+            }
+            $linkContact = isset($data->parentId) && !$email->getParentId();
+            if ($linkContact) {
                 $id = $data->parentId;
                 if (($data->parentType ?? '') !== 'Contact' || !is_string($id) ||
                     !preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) ||
@@ -103,7 +104,9 @@ data:
             }
 
             // Repository persistence records the outcome. The mail-sending service is never called.
-            $this->entityManager->saveEntity($email);
+            if (!$keepResult || $linkContact) {
+                $this->entityManager->saveEntity($email);
+            }
             return ResponseComposer::json(['id' => $email->getId(), 'status' => $email->getStatus()]);
         }
     }

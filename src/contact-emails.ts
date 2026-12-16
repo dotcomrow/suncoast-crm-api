@@ -33,27 +33,74 @@ const state = (row: Record<string, unknown>): ContactEmailState => ({
 });
 
 export async function resolveContactSubject(tenantId: string, subjectId: string, email: string): Promise<{ entityId: string; duplicate: boolean }> {
-  const normalizedEmail = email.trim().toLowerCase();
-  const matching = await pool.query(
-    `SELECT min(entity_id::text)::uuid AS entity_id
-     FROM crm_contact_emails
-     WHERE tenant_id=$1 AND normalized_email=$2
-     HAVING count(DISTINCT entity_id)=1`,
+  return inTransaction(async (client) => {
+    const normalizedEmail = email.trim().toLowerCase();
+    await lockContactAddress(client, tenantId, normalizedEmail);
+    return resolveLockedContactSubject(client, tenantId, subjectId, normalizedEmail);
+  });
+}
+
+async function lockContactAddress(client: PoolClient, tenantId: string, email: string): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [tenantId, `email:${email}`]);
+}
+
+async function resolveLockedContactSubject(client: PoolClient, tenantId: string, subjectId: string, normalizedEmail: string) {
+  const emailSubjectId = `email:${normalizedEmail}`;
+  const matching = await client.query(
+    `SELECT count(DISTINCT entity_id)::int AS count, min(entity_id::text)::uuid AS entity_id
+     FROM crm_contact_emails WHERE tenant_id=$1 AND normalized_email=$2`,
     [tenantId, normalizedEmail]
   );
-  const proposedEntityId = matching.rows[0]?.entity_id ? String(matching.rows[0].entity_id) : randomUUID();
-  const inserted = await pool.query(
+  const { count, entity_id: matchedId } = matching.rows[0];
+  const ambiguous = count > 1;
+  const alias = count === 0
+    ? await client.query("SELECT entity_id FROM crm_contact_subjects WHERE tenant_id=$1 AND subject_id=$2", [tenantId, emailSubjectId])
+    : undefined;
+  const proposedEntityId = (count === 1 && matchedId) || alias?.rows[0]?.entity_id || randomUUID();
+  const inserted = await client.query(
     `INSERT INTO crm_contact_subjects (tenant_id,subject_id,entity_id)
      VALUES ($1,$2,$3) ON CONFLICT (tenant_id,subject_id) DO NOTHING RETURNING entity_id`,
     [tenantId, subjectId, proposedEntityId]
   );
-  if (inserted.rowCount) return { entityId: String(inserted.rows[0].entity_id), duplicate: false };
-  const existing = await pool.query(
+  const existing = inserted.rowCount ? inserted : await client.query(
     "SELECT entity_id FROM crm_contact_subjects WHERE tenant_id=$1 AND subject_id=$2",
     [tenantId, subjectId]
   );
   if (!existing.rowCount) throw new Error("Contact subject could not be resolved");
-  return { entityId: String(existing.rows[0].entity_id), duplicate: true };
+  const entityId = String(existing.rows[0].entity_id);
+  if (count === 0 && subjectId !== emailSubjectId) {
+    await client.query(
+      `INSERT INTO crm_contact_subjects (tenant_id,subject_id,entity_id)
+       VALUES ($1,$2,$3) ON CONFLICT (tenant_id,subject_id) DO NOTHING`,
+      [tenantId, emailSubjectId, entityId]
+    );
+  }
+  return { entityId, duplicate: !inserted.rowCount, ambiguous, matchedId: count === 1 ? String(matchedId) : null };
+}
+
+export async function reserveEmailHistoryContact(tenantId: string, subjectId: string, email: string): Promise<string | null> {
+  return inTransaction(async (client) => {
+    await lockContactAddress(client, tenantId, email);
+    const contact = await resolveLockedContactSubject(client, tenantId, subjectId, email);
+    if (contact.ambiguous) return null;
+    const entityId = contact.matchedId ?? contact.entityId;
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [tenantId, entityId]);
+    await client.query(
+      `INSERT INTO crm_contact_emails (
+         id,tenant_id,entity_id,email,normalized_email,purpose,status,is_primary,
+         communications_opt_out,communications_opt_out_at
+       )
+       SELECT $1,$2,$3,$4,$4,'email-history','pending',
+         NOT EXISTS (SELECT 1 FROM crm_contact_emails WHERE tenant_id=$2 AND entity_id=$3),
+         COALESCE(preference.communications_opt_out,false), preference.communications_opt_out_at
+       FROM (SELECT 1) input
+       LEFT JOIN crm_contact_communication_preferences preference
+         ON preference.tenant_id=$2 AND preference.normalized_email=$4
+       ON CONFLICT (tenant_id,entity_id,normalized_email) DO NOTHING`,
+      [randomUUID(), tenantId, entityId, email]
+    );
+    return entityId;
+  });
 }
 
 export async function upsertContactEmail(client: PoolClient, input: {

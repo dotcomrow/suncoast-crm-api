@@ -118,10 +118,17 @@ export async function processCommand(command: CrmCommand): Promise<void> {
         createdAt: row?.created_at ?? new Date().toISOString(), updatedAt: new Date().toISOString()
       };
       if (command.action === "create") {
-        const written = await provider.create(standardType, entity); result = { ...written };
-        await pool.query(`INSERT INTO crm_entities (id,tenant_id,entity_type,provider,provider_id,properties,associations,version) VALUES ($1,$2,$3,$4,$5,$6,$7,1)
-          ON CONFLICT (id) DO UPDATE SET provider_id=EXCLUDED.provider_id,properties=EXCLUDED.properties,associations=EXCLUDED.associations,version=crm_entities.version+1,updated_at=now(),deleted_at=NULL`,
-          [entity.id, command.tenantId, entity.type, provider.name, written.providerId, entity.properties, entity.associations]);
+        const retained = standardType === "contacts" && command.payload.only_if_missing === true && row?.provider_id && !row.deleted_at
+          ? await provider.get(standardType, row.provider_id)
+          : null;
+        if (retained) {
+          result = { ...retained };
+        } else {
+          const written = await provider.create(standardType, entity); result = { ...written };
+          await pool.query(`INSERT INTO crm_entities (id,tenant_id,entity_type,provider,provider_id,properties,associations,version) VALUES ($1,$2,$3,$4,$5,$6,$7,1)
+            ON CONFLICT (id) DO UPDATE SET provider_id=EXCLUDED.provider_id,properties=EXCLUDED.properties,associations=EXCLUDED.associations,version=crm_entities.version+1,updated_at=now(),deleted_at=NULL`,
+            [entity.id, command.tenantId, entity.type, provider.name, written.providerId, entity.properties, entity.associations]);
+        }
       } else {
         if (!row) throw new ProviderError("Entity not found", false, 404);
         if (!row.provider_id) throw new ProviderError("Entity has no provider identifier", false);

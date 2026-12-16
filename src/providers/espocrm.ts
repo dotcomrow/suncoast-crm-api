@@ -151,22 +151,28 @@ export class EspoCrmProvider implements CrmProvider {
     return this.result(record);
   }
 
-  async archiveEmail(event: EmailHistoryEvent, sender: string): Promise<void> {
-    const key = emailHistoryId(event);
-    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId");
-    const status = event.status === "sent" ? "Sent" : "Failed";
-    if (existing?.status === status || existing?.status === "Sent") return;
-
+  async findEmailContacts(email: string): Promise<string[]> {
     const match = new URLSearchParams({
       maxSize: "2",
       "where[0][type]": "equals",
       "where[0][attribute]": "emailAddress",
-      "where[0][value]": event.recipient,
+      "where[0][value]": email,
       select: "id",
     });
-    const contacts = (await this.request<{ list?: EspoRecord[] }>(`Contact?${match}`, {
+    const contacts = await this.request<{ list?: EspoRecord[] }>(`Contact?${match}`, {
       signal: AbortSignal.timeout(8000),
-    })).list ?? [];
+    });
+    return (contacts.list ?? []).map(({ id }) => id);
+  }
+
+  async archiveEmail(event: EmailHistoryEvent, sender: string, resolveContact: () => Promise<string | null>): Promise<void> {
+    const key = emailHistoryId(event);
+    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId");
+    const status = event.status === "sent" ? "Sent" : "Failed";
+    const contactId = existing?.parentId ? null : await resolveContact();
+    const parent = contactId ? { parentType: "Contact", parentId: contactId } : {};
+    if ((existing?.status === status || existing?.status === "Sent") && !parent.parentId) return;
+
     const record = {
       [this.idempotencyField]: key,
       name: event.subject.trim() || "Platform notification",
@@ -184,7 +190,7 @@ export class EspoCrmProvider implements CrmProvider {
         `Notification request: ${event.request_id}`,
         event.provider_message_id && `Provider message ID: ${event.provider_message_id}`,
       ].filter(Boolean).join("\n"),
-      ...(contacts.length === 1 && !existing?.parentId ? { parentType: "Contact", parentId: contacts[0]!.id } : {}),
+      ...parent,
     };
     await this.request("PlatformEmailHistory", {
       method: "POST",
