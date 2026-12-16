@@ -165,13 +165,16 @@ export class EspoCrmProvider implements CrmProvider {
     return (contacts.list ?? []).map(({ id }) => id);
   }
 
-  async archiveEmail(event: EmailHistoryEvent, sender: string, resolveContact: () => Promise<string | null>): Promise<void> {
+  async archiveEmail(event: EmailHistoryEvent, sender: string, resolveContact: () => Promise<string | null>): Promise<string | null> {
     const key = emailHistoryId(event);
-    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId");
+    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId,parentType");
     const status = event.status === "sent" ? "Sent" : "Failed";
     const contactId = existing?.parentId ? null : await resolveContact();
     const parent = contactId ? { parentType: "Contact", parentId: contactId } : {};
-    if ((existing?.status === status || existing?.status === "Sent") && !parent.parentId) return;
+    const linkedContact = existing?.parentType === "Contact" && typeof existing.parentId === "string"
+      ? existing.parentId
+      : contactId;
+    if ((existing?.status === status || existing?.status === "Sent") && !parent.parentId) return linkedContact;
 
     const record = {
       [this.idempotencyField]: key,
@@ -197,6 +200,7 @@ export class EspoCrmProvider implements CrmProvider {
       body: JSON.stringify(record),
       signal: AbortSignal.timeout(8000),
     });
+    return linkedContact;
   }
 
   async create(type: EntityType, entity: CrmEntity): Promise<ProviderWriteResult> {

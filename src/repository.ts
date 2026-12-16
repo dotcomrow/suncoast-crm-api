@@ -214,5 +214,5 @@ export async function claimOutbox(client: pg.PoolClient, limit = 100) {
   const result = await client.query(
     `SELECT id, topic, message_key, payload FROM crm_outbox WHERE published_at IS NULL AND available_at <= now()
      ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $1`, [limit]);
-  return result.rows as Array<{ id: string; topic: string; message_key: string; payload: unknown }>;
+  return result.rows as Array<{ id: string; topic: string; message_key: string; payload: Record<string, unknown> }>;
 }

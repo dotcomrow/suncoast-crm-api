@@ -6,6 +6,7 @@ import { config } from "./config.js";
 import { cacheDelete, entityCacheKey } from "./cache.js";
 import { inTransaction, pool } from "./db.js";
 import { kafka } from "./kafka.js";
+import { historyVerificationRequested } from "./email-verifications.js";
 import { providerFor } from "./providers/registry.js";
 import { queueOperation } from "./repository.js";
 import { externalContactProperties, externalContactSubjectId } from "./validation.js";
@@ -268,6 +269,7 @@ async function runEmailValidationConsumer(): Promise<void> {
         eachMessage: async ({ message }) => {
           if (!message.value) return;
           const parsedJson = (() => { try { return JSON.parse(message.value.toString()) as unknown; } catch { return null; } })();
+          if (parsedJson && typeof parsedJson === "object" && "type" in parsedJson && parsedJson.type === historyVerificationRequested) return;
           const parsed = emailValidationEventSchema.safeParse(parsedJson);
           if (!parsed.success) {
             console.error("Ignoring malformed email-validation event", parsed.error.message);

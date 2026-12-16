@@ -170,7 +170,7 @@ test("platform email results create native Email history without sending or dupl
     }
     if (!options?.method) {
       assert.equal(request.searchParams.get("where[0][attribute]"), "cSuncoastCrmId");
-      return Response.json({ list: status ? [{ id: "email-1", status, parentId }] : [] });
+      return Response.json({ list: status ? [{ id: "email-1", status, parentId, parentType: parentId ? "Contact" : undefined }] : [] });
     }
     assert.equal(request.pathname, "/api/v1/PlatformEmailHistory");
     const record = JSON.parse(String(options.body));
@@ -186,7 +186,7 @@ test("platform email results create native Email history without sending or dupl
   assert.equal(contactId, "contact-1");
   await provider.archiveEmail({ ...event, status: "failed" }, "sender@example.com", async () => contactId!);
   await provider.archiveEmail(event, "sender@example.com", async () => contactId!);
-  await provider.archiveEmail(event, "sender@example.com", async () => assert.fail("An existing contact link must be kept"));
+  assert.equal(await provider.archiveEmail(event, "sender@example.com", async () => assert.fail("An existing contact link must be kept")), "contact-1");
 
   assert.deepEqual(writes.map(({ method, record }) => [method, record.status]), [
     ["POST", "Failed"], ["POST", "Sent"], ["POST", "Failed"],
