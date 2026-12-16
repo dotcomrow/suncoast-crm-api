@@ -1,0 +1,109 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: espocrm-platform-email-history-extension
+  namespace: crm
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+data:
+  module.json: |
+    {"order": 51}
+  routes.json: |
+    [
+      {
+        "route": "/PlatformEmailHistory",
+        "method": "post",
+        "actionClassName": "Espo\\Modules\\SuncoastEmailHistory\\Api\\ArchivePlatformEmail"
+      }
+    ]
+  ArchivePlatformEmail.php: |
+    <?php
+
+    namespace Espo\Modules\SuncoastEmailHistory\Api;
+
+    use DateTimeImmutable;
+    use DateTimeZone;
+    use Espo\Core\Acl;
+    use Espo\Core\Api\Action;
+    use Espo\Core\Api\Request;
+    use Espo\Core\Api\Response;
+    use Espo\Core\Api\ResponseComposer;
+    use Espo\Core\Exceptions\BadRequest;
+    use Espo\Core\Exceptions\Forbidden;
+    use Espo\Entities\Email;
+    use Espo\Entities\User;
+    use Espo\ORM\EntityManager;
+
+    class ArchivePlatformEmail implements Action
+    {
+        public function __construct(
+            private User $user,
+            private Acl $acl,
+            private EntityManager $entityManager,
+        ) {}
+
+        public function process(Request $request): Response
+        {
+            if (!$this->user->isApi() || $this->user->getUserName() !== 'suncoast-crm-api' ||
+                !$this->acl->checkScope('Email', 'read')) {
+                throw new Forbidden('Platform email history is restricted to the CRM integration.');
+            }
+
+            $data = $request->getParsedBody();
+            $key = $data->cSuncoastCrmId ?? '';
+            $sender = getenv('PLATFORM_EMAIL_FROM') ?: '';
+            $recipient = $data->to ?? '';
+            $status = $data->status ?? '';
+            $name = $data->name ?? '';
+            $summary = $data->body ?? '';
+            $dateSent = $data->dateSent ?? '';
+            if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D', $key) ||
+                !filter_var($sender, FILTER_VALIDATE_EMAIL) || ($data->from ?? null) !== $sender ||
+                !is_string($recipient) || strlen($recipient) > 254 || !filter_var($recipient, FILTER_VALIDATE_EMAIL) ||
+                !in_array($status, ['Sent', 'Failed'], true) ||
+                !is_string($name) || $name === '' || mb_strlen($name) > 255 ||
+                !is_string($summary) || strlen($summary) > 4096 ||
+                !is_string($dateSent) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $dateSent)) {
+                throw new BadRequest('Invalid platform email result.');
+            }
+            $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $dateSent, new DateTimeZone('UTC'));
+            if (!$date || $date->format('Y-m-d H:i:s') !== $dateSent) {
+                throw new BadRequest('Invalid platform email date.');
+            }
+
+            $repository = $this->entityManager->getRDBRepositoryByClass(Email::class);
+            $email = $repository->where(['cSuncoastCrmId' => $key])->findOne();
+            if ($email && in_array($email->getStatus(), [$status, 'Sent'], true)) {
+                return ResponseComposer::json(['id' => $email->getId(), 'status' => $email->getStatus()]);
+            }
+            if ($email && $email->getStatus() !== 'Failed') {
+                throw new BadRequest('Existing record is not a platform email result.');
+            }
+            $email ??= $this->entityManager->getNewEntity(Email::ENTITY_TYPE);
+            if (!$email instanceof Email) {
+                throw new BadRequest('Cannot archive the configured email result.');
+            }
+
+            $email->set([
+                'cSuncoastCrmId' => $key,
+                'name' => $name,
+                'status' => $status,
+                'dateSent' => $dateSent,
+                'body' => $summary,
+            ]);
+            $email->setIsPlain()->setBodyPlain($summary)->setFromAddress($sender)->setToAddressList([$recipient]);
+            if (isset($data->parentId) && !$email->getParentId()) {
+                $id = $data->parentId;
+                if (($data->parentType ?? '') !== 'Contact' || !is_string($id) ||
+                    !preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) ||
+                    !$this->entityManager->getRDBRepository('Contact')->getById($id)) {
+                    throw new BadRequest('Invalid platform email contact.');
+                }
+                $email->set(['parentType' => 'Contact', 'parentId' => $id]);
+            }
+
+            // Repository persistence records the outcome. The mail-sending service is never called.
+            $this->entityManager->saveEntity($email);
+            return ResponseComposer::json(['id' => $email->getId(), 'status' => $email->getStatus()]);
+        }
+    }

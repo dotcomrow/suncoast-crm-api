@@ -186,8 +186,8 @@ export class EspoCrmProvider implements CrmProvider {
       ].filter(Boolean).join("\n"),
       ...(contacts.length === 1 && !existing?.parentId ? { parentType: "Contact", parentId: contacts[0]!.id } : {}),
     };
-    await this.request(existing ? `Email/${encodeURIComponent(existing.id)}` : "Email", {
-      method: existing ? "PUT" : "POST",
+    await this.request("PlatformEmailHistory", {
+      method: "POST",
       body: JSON.stringify(record),
       signal: AbortSignal.timeout(8000),
     });
