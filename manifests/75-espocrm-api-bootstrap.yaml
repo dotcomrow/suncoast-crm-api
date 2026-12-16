@@ -96,6 +96,16 @@ spec:
                 else
                   echo "Preserving $entity.cSuncoastCrmId"
                 fi
+                channel_type="$(jq -r --arg entity "$entity" '.entityDefs[$entity].fields.cReleaseChannel.type // empty' /tmp/metadata.json)"
+                if [ -z "$channel_type" ]; then
+                  channel_payload='{"name":"releaseChannel","label":"Release Channel","type":"varchar","maxLength":16,"required":false,"audited":false}'
+                  request POST "/Admin/fieldManager/$entity" "/tmp/channel-$entity.json" "$channel_payload"
+                  test "$(jq -r '.type // empty' "/tmp/channel-$entity.json")" = varchar
+                  echo "Created cReleaseChannel on $entity"
+                elif [ "$channel_type" != varchar ]; then
+                  echo "$entity.cReleaseChannel has unexpected type $channel_type" >&2
+                  exit 1
+                fi
               done
 
               # Preserve the legacy contact-wide confirmation fields for API

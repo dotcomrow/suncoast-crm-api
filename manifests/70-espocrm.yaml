@@ -161,7 +161,7 @@ spec:
       labels: { app.kubernetes.io/name: espocrm, app.kubernetes.io/part-of: espocrm }
       annotations:
         linkerd.io/inject: "enabled"
-        platform.suncoast.systems/extension-revision: "email-history-contact-v2"
+        platform.suncoast.systems/extension-revision: "email-history-release-channel-v3"
     spec:
       securityContext: { fsGroup: 33, seccompProfile: { type: RuntimeDefault } }
       initContainers:

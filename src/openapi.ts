@@ -1,10 +1,13 @@
 import { config } from "./config.js";
 
+const releaseChannel = { type: "string", enum: ["preview", "production"], description: "Environment where the record was created" };
+const releaseChannelFilter = { name: "release_channel", in: "query", schema: releaseChannel };
+
 const entity = {
   type: "object", required: ["id", "type", "provider", "properties", "associations", "version", "created_at", "updated_at"],
   properties: {
     id: { type: "string", format: "uuid" }, type: { type: "string", enum: ["contacts", "companies", "deals", "activities"] },
-    provider: { type: "string" }, provider_id: { type: "string", nullable: true }, properties: { type: "object", additionalProperties: true },
+    provider: { type: "string" }, provider_id: { type: "string", nullable: true }, release_channel: { ...releaseChannel, nullable: true }, properties: { type: "object", additionalProperties: true },
     associations: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } }, version: { type: "integer" },
     created_at: { type: "string", format: "date-time" }, updated_at: { type: "string", format: "date-time" }
   }
@@ -84,12 +87,12 @@ export function openApiSpec() {
         delete: { tags: ["Custom Objects"], operationId: "deleteCustomObjectRecord", parameters: [idempotency, objectName, recordId], responses: { "202": accepted } }
       },
       "/v1/{entityType}": {
-        get: { tags: ["CRM"], operationId: "listCrmEntities", parameters: [entityType, { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 25 } }, { name: "cursor", in: "query", schema: { type: "string" } }], responses: { "200": { description: "Entity page", content: { "application/json": { schema: { $ref: "#/components/schemas/EntityPage" } } } } } },
+        get: { tags: ["CRM"], operationId: "listCrmEntities", parameters: [entityType, releaseChannelFilter, { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 25 } }, { name: "cursor", in: "query", schema: { type: "string" } }], responses: { "200": { description: "Entity page", content: { "application/json": { schema: { $ref: "#/components/schemas/EntityPage" } } } } } },
         post: { tags: ["CRM"], operationId: "createCrmEntity", parameters: [idempotency, entityType], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/EntityWrite" } } } }, responses: { "202": accepted, "400": { $ref: "#/components/responses/Error" } } }
       },
       "/v1/{entityType}/{entityId}": {
-        get: { tags: ["CRM"], operationId: "getCrmEntity", parameters: [entityType, entityId], responses: { "200": { description: "Entity", content: { "application/json": { schema: { $ref: "#/components/schemas/CrmEntity" } } } }, "404": { $ref: "#/components/responses/Error" } } },
-        patch: { tags: ["CRM"], operationId: "updateCrmEntity", parameters: [idempotency, entityType, entityId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/EntityWrite" } } } }, responses: { "202": accepted } },
+        get: { tags: ["CRM"], operationId: "getCrmEntity", parameters: [entityType, entityId, releaseChannelFilter], responses: { "200": { description: "Entity", content: { "application/json": { schema: { $ref: "#/components/schemas/CrmEntity" } } } }, "404": { $ref: "#/components/responses/Error" } } },
+        patch: { tags: ["CRM"], operationId: "updateCrmEntity", parameters: [idempotency, entityType, entityId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/EntityUpdate" } } } }, responses: { "202": accepted } },
         delete: { tags: ["CRM"], operationId: "deleteCrmEntity", parameters: [idempotency, entityType, entityId], responses: { "202": accepted } }
       },
       "/v1/operations/{operationId}": { get: { tags: ["Operations"], operationId: "getCrmOperation", parameters: [{ name: "operationId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": { description: "Operation state", content: { "application/json": { schema: { $ref: "#/components/schemas/Operation" } } } }, "404": { $ref: "#/components/responses/Error" } } } },
@@ -108,7 +111,8 @@ export function openApiSpec() {
       "/healthz": { get: { security: [], operationId: "health", responses: { "200": { description: "Process health" } } } },
       "/readyz": { get: { security: [], operationId: "readiness", responses: { "200": { description: "Database ready" }, "503": { description: "Not ready" } } } }
     },
-    components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" } }, schemas: { CrmEntity: entity, Operation: operation, EntityPage: { type: "object", required: ["items"], properties: { items: { type: "array", items: { $ref: "#/components/schemas/CrmEntity" } }, nextCursor: { type: "string" } } }, EntityWrite: { type: "object", properties: { properties: { type: "object", additionalProperties: true }, associations: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } } } },
+    components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" } }, schemas: { CrmEntity: entity, Operation: operation, EntityPage: { type: "object", required: ["items"], properties: { items: { type: "array", items: { $ref: "#/components/schemas/CrmEntity" } }, nextCursor: { type: "string" } } }, EntityWrite: { allOf: [{ $ref: "#/components/schemas/EntityUpdate" }, { type: "object", properties: { release_channel: releaseChannel } }] },
+      EntityUpdate: { type: "object", properties: { properties: { type: "object", additionalProperties: true }, associations: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } } } },
       CustomObjectField: { type: "object", required: ["name", "label", "type"], properties: { name: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, label: { type: "string" }, type: { type: "string", enum: ["string", "number", "boolean", "date", "datetime", "enumeration"] }, required: { type: "boolean", default: false }, unique: { type: "boolean", default: false }, options: { type: "array", items: { type: "object", required: ["label", "value"], properties: { label: { type: "string" }, value: { type: "string" } } } } } },
       CustomObjectDefinitionWrite: { type: "object", required: ["name", "singular_label", "plural_label", "primary_display_property", "fields"], properties: { name: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, singular_label: { type: "string" }, plural_label: { type: "string" }, primary_display_property: { type: "string" }, fields: { type: "array", minItems: 1, items: { $ref: "#/components/schemas/CustomObjectField" } }, storage_mode: { type: "string", enum: ["local", "contact_properties", "provider_custom_object"], default: "local" }, cardinality: { type: "string", enum: ["one_per_contact", "many_per_contact"], default: "many_per_contact" } } },
       CustomObjectDefinition: { allOf: [{ $ref: "#/components/schemas/CustomObjectDefinitionWrite" }, { type: "object", required: ["id", "provider", "provider_object_type"], properties: { id: { type: "string", format: "uuid" }, provider: { type: "string" }, provider_object_type: { type: "string" }, duplicate: { type: "boolean" }, created_at: { type: "string", format: "date-time" }, updated_at: { type: "string", format: "date-time" } } }] },

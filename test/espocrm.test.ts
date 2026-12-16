@@ -162,6 +162,7 @@ test("platform email results create native Email history without sending or dupl
   const writes: Array<{ method?: string; record: Record<string, unknown> }> = [];
   let status: string | undefined;
   let parentId: string | undefined;
+  let releaseChannel: string | undefined;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const request = new URL(String(url));
     if (request.pathname.endsWith("/Contact")) {
@@ -170,17 +171,18 @@ test("platform email results create native Email history without sending or dupl
     }
     if (!options?.method) {
       assert.equal(request.searchParams.get("where[0][attribute]"), "cSuncoastCrmId");
-      return Response.json({ list: status ? [{ id: "email-1", status, parentId, parentType: parentId ? "Contact" : undefined }] : [] });
+      return Response.json({ list: status ? [{ id: "email-1", status, parentId, parentType: parentId ? "Contact" : undefined, cReleaseChannel: releaseChannel }] : [] });
     }
     assert.equal(request.pathname, "/api/v1/PlatformEmailHistory");
     const record = JSON.parse(String(options.body));
     if (status !== "Sent") status = record.status;
     parentId ??= record.parentId;
+    releaseChannel ??= record.cReleaseChannel;
     writes.push({ method: options.method, record });
     return Response.json({ id: "email-1", status });
   });
 
-  await provider.archiveEmail({ ...event, status: "failed", provider_message_id: "" }, "sender@example.com", async () => null);
+  await provider.archiveEmail({ ...event, release_channel: "", status: "failed", provider_message_id: "" }, "sender@example.com", async () => null);
   await provider.archiveEmail(event, "sender@example.com", async () => null);
   const [contactId] = await provider.findEmailContacts(event.recipient);
   assert.equal(contactId, "contact-1");
@@ -193,6 +195,10 @@ test("platform email results create native Email history without sending or dupl
   ]);
   assert.equal(status, "Sent");
   assert.equal(parentId, "contact-1");
+  assert.equal(writes[0]!.record.cReleaseChannel, undefined);
+  assert.equal(writes[1]!.record.cReleaseChannel, "preview");
+  assert.equal(writes[2]!.record.cReleaseChannel, undefined);
+  assert.equal(releaseChannel, "preview");
   assert.equal(writes[2]!.record.cSuncoastCrmId, writes[1]!.record.cSuncoastCrmId);
   assert.equal(writes[2]!.record.parentId, "contact-1");
   const sent = writes[1]!.record;

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { releaseChannelSchema } from "./release-channel.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
@@ -97,7 +98,7 @@ app.post("/v1/external-signups/contacts", async (req, res) => {
   const contact = await resolveContactSubject(h.tenantId, subjectId, email);
   const entityId = contact.entityId;
   const contactIdempotencyKey = externalContactOperationIdempotencyKey(subjectId, body.purpose, h.idempotencyKey);
-  let result = await queueOperation({ ...h, idempotencyKey: contactIdempotencyKey, provider: config().CRM_PROVIDER, action: "create", entityType: "contacts", entityId, payload: { properties, associations: body.associations }, retryFailed: true });
+  let result = await queueOperation({ ...h, idempotencyKey: contactIdempotencyKey, provider: config().CRM_PROVIDER, action: "create", entityType: "contacts", entityId, payload: { properties, associations: body.associations, ...(body.release_channel ? { release_channel: body.release_channel } : {}) }, retryFailed: true });
   if (result.duplicate && result.status === "succeeded" && result.entityId) {
     const local = await pool.query(
       "SELECT provider_id FROM crm_entities WHERE tenant_id=$1 AND entity_type='contacts' AND id=$2 AND deleted_at IS NULL",
@@ -112,7 +113,7 @@ app.post("/v1/external-signups/contacts", async (req, res) => {
       }
     }
   }
-  const verification = await createEmailVerification(email, body.purpose, `${h.idempotencyKey}:email`, String(result.entityId ?? entityId), body.primary_email);
+  const verification = await createEmailVerification(email, body.purpose, `${h.idempotencyKey}:email`, String(result.entityId ?? entityId), body.primary_email, body.release_channel);
   res.status(202).json({ ...queuedResponse(result), entity_id: result.entityId, email_verification: verification });
 });
 app.put("/v1/contact-communications/preference", async (req, res) => {
@@ -134,8 +135,13 @@ app.get("/v1/custom-objects/:objectName/records/:recordId", async (req, res) => 
 app.post("/v1/custom-objects/:objectName/records", async (req, res) => { const h = headers(req); const definition = await getCustomObjectDefinition(h.tenantId, req.params.objectName!); if (!definition) return res.status(404).json({ error: "Custom object not found" }); const body = customRecordBody.parse(req.body); validateCustomProperties(definition, body.properties); await assertContact(h.tenantId, body.contact_id); await assertCustomRecordCardinality(h.tenantId, definition, body.contact_id); const recordId = randomUUID(); const result = await queueOperation({ ...h, provider: config().CRM_PROVIDER, action: "custom.create", entityType: definition.name, entityId: recordId, payload: { ...body, definition_id: definition.id } }); return res.status(202).json({ ...queuedResponse(result), record_id: result.entityId }); });
 app.patch("/v1/custom-objects/:objectName/records/:recordId", async (req, res) => { const h = headers(req); const definition = await getCustomObjectDefinition(h.tenantId, req.params.objectName!); if (!definition) return res.status(404).json({ error: "Custom object not found" }); const existing = await getCustomRecord(h.tenantId, definition.name, req.params.recordId!); if (!existing) return res.status(404).json({ error: "Custom object record not found" }); const body = customRecordUpdateBody.parse(req.body); validateCustomProperties(definition, body.properties, true); const result = await queueOperation({ ...h, provider: config().CRM_PROVIDER, action: "custom.update", entityType: definition.name, entityId: req.params.recordId!, payload: body }); return res.status(202).json(queuedResponse(result)); });
 app.delete("/v1/custom-objects/:objectName/records/:recordId", async (req, res) => { const h = headers(req); const definition = await getCustomObjectDefinition(h.tenantId, req.params.objectName!); if (!definition) return res.status(404).json({ error: "Custom object not found" }); const existing = await getCustomRecord(h.tenantId, definition.name, req.params.recordId!); if (!existing) return res.status(404).json({ error: "Custom object record not found" }); const result = await queueOperation({ ...h, provider: config().CRM_PROVIDER, action: "custom.delete", entityType: definition.name, entityId: req.params.recordId!, payload: {} }); return res.status(202).json(queuedResponse(result)); });
-app.get("/v1/:entityType/:entityId", async (req, res) => { const value = await getEntity(tenant(), typeOf(req.params.entityType!), req.params.entityId!); value ? res.json(value) : res.status(404).json({ error: "Entity not found" }); });
-app.get("/v1/:entityType", async (req, res) => { const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25)); res.json(await listEntities(tenant(), typeOf(req.params.entityType!), limit, typeof req.query.cursor === "string" ? req.query.cursor : undefined)); });
+app.get("/v1/:entityType/:entityId", async (req, res) => {
+  const channel = releaseChannelSchema.optional().parse(req.query.release_channel);
+  const value = await getEntity(tenant(), typeOf(req.params.entityType!), req.params.entityId!);
+  if (!value || (channel && value.release_channel !== channel)) return res.status(404).json({ error: "Entity not found" });
+  return res.json(value);
+});
+app.get("/v1/:entityType", async (req, res) => { const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25)); res.json(await listEntities(tenant(), typeOf(req.params.entityType!), limit, typeof req.query.cursor === "string" ? req.query.cursor : undefined, releaseChannelSchema.optional().parse(req.query.release_channel))); });
 app.post("/v1/:entityType", async (req, res) => { const h = headers(req); const body = entityBody.parse(req.body); const entityId = randomUUID(); const result = await queueOperation({ ...h, provider: config().CRM_PROVIDER, action: "create", entityType: typeOf(req.params.entityType!), entityId, payload: body }); res.status(202).json({ ...queuedResponse(result), entity_id: result.entityId }); });
 app.patch("/v1/:entityType/:entityId", async (req, res) => { const h = headers(req); const result = await queueOperation({ ...h, provider: config().CRM_PROVIDER, action: "update", entityType: typeOf(req.params.entityType!), entityId: req.params.entityId!, payload: updateBody.parse(req.body) }); res.status(202).json(queuedResponse(result)); });
 app.delete("/v1/:entityType/:entityId", async (req, res) => { const h = headers(req); const result = await queueOperation({ ...h, provider: config().CRM_PROVIDER, action: "delete", entityType: typeOf(req.params.entityType!), entityId: req.params.entityId!, payload: {} }); res.status(202).json(queuedResponse(result)); });

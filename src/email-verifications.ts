@@ -4,6 +4,7 @@ import { z } from "zod";
 import { config } from "./config.js";
 import { inTransaction, pool } from "./db.js";
 import { upsertContactEmail } from "./contact-emails.js";
+import type { ReleaseChannel } from "./release-channel.js";
 
 export const historyVerificationRequested = "crm.email-validation.requested";
 const historyVerificationPurpose = "email-history";
@@ -18,7 +19,7 @@ function response(row: Record<string, unknown>) {
   return { id: row.id, validation_id: row.id, entity_id: row.entity_id ?? null, contact_email_id: row.contact_email_id ?? null, email: row.email, purpose: row.purpose, status: row.status, expires_at: row.expires_at, verified_at: row.verified_at, created_at: row.created_at };
 }
 
-async function queueConfirmationEmail(email: string, url: string, id: string): Promise<void> {
+async function queueConfirmationEmail(email: string, url: string, id: string, channel?: ReleaseChannel): Promise<void> {
   const cfg = config();
   if (!cfg.PLATFORM_NOTIFICATION_TOKEN) throw Object.assign(new Error("Platform notification credential is unavailable"), { status: 503 });
   const result = await fetch(`${cfg.PLATFORM_NOTIFICATION_SERVICE_URL.replace(/\/$/, "")}/internal/notifications`, {
@@ -35,6 +36,7 @@ async function queueConfirmationEmail(email: string, url: string, id: string): P
       subject: "Confirm your email address",
       body: `Confirm your email address by opening this link:\n\n${url}\n\nThis link expires in ${cfg.EMAIL_VERIFICATION_TTL_HOURS} hours.`,
       idempotency_key: `suncoast-crm:email-confirmation:${id}`, dedupe_key: `suncoast-crm:email-confirmation:${id}`,
+      ...(channel ? { metadata: { release_channel: channel } } : {}),
       expires_at: new Date(Date.now() + cfg.EMAIL_VERIFICATION_TTL_HOURS * 3_600_000).toISOString()
     })
   });
@@ -63,7 +65,7 @@ function insertVerification(client: PoolClient, input: {
   );
 }
 
-export async function createEmailVerification(email: string, purpose: string, idempotencyKey: string, entityId?: string, primary = false) {
+export async function createEmailVerification(email: string, purpose: string, idempotencyKey: string, entityId?: string, primary = false, channel?: ReleaseChannel) {
   const cfg = config();
   if (!cfg.EXTERNAL_SIGNUP_EMAIL_VERIFICATION_ENABLED) throw Object.assign(new Error("External signup email verification is disabled"), { status: 503 });
   const code = randomBytes(32).toString("base64url");
@@ -93,12 +95,12 @@ export async function createEmailVerification(email: string, purpose: string, id
       verification = linked.rows[0];
     }
     const url = `${cfg.EMAIL_CONFIRMATION_PUBLIC_URL}?code=${encodeURIComponent(code)}`;
-    await queueConfirmationEmail(email, url, id);
+    await queueConfirmationEmail(email, url, id, channel);
     return { ...response(verification), duplicate: false };
   });
 }
 
-export async function queueHistoryEmailVerification(client: PoolClient, email: string, providerId: string): Promise<void> {
+export async function queueHistoryEmailVerification(client: PoolClient, email: string, providerId: string, channel?: ReleaseChannel): Promise<void> {
   const cfg = config();
   if (!cfg.EXTERNAL_SIGNUP_EMAIL_VERIFICATION_ENABLED) return;
 
@@ -138,7 +140,8 @@ export async function queueHistoryEmailVerification(client: PoolClient, email: s
     [randomUUID(), id, cfg.KAFKA_EMAIL_VALIDATION_EVENT_TOPIC, id, {
       schemaVersion: 1, type: historyVerificationRequested, validationId: id,
       email, confirmationCode: code, expiresAt: verification.expires_at.toISOString(),
-      expiresHours: cfg.EMAIL_VERIFICATION_TTL_HOURS
+      expiresHours: cfg.EMAIL_VERIFICATION_TTL_HOURS,
+      ...(channel ? { releaseChannel: channel } : {})
     }]
   );
 }

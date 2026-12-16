@@ -3,6 +3,7 @@ import type { CrmProvider, ListOptions } from "./provider.js";
 import { ProviderError } from "./provider.js";
 import type { ContactEmailState } from "../contact-emails.js";
 import { emailHistoryId, type EmailHistoryEvent } from "../email-history.js";
+import { normalizeReleaseChannel } from "../release-channel.js";
 
 interface EspoRecord { id: string; [key: string]: unknown; }
 interface EspoEmailAddress { emailAddress: string; primary?: boolean; optOut?: boolean; invalid?: boolean; }
@@ -67,7 +68,7 @@ export class EspoCrmProvider implements CrmProvider {
         if (Number.isNaN(date.getTime())) throw new ProviderError("Invalid email verification timestamp", false, 400);
         return [aliases[name] ?? name, date.toISOString().slice(0, 19).replace("T", " ")];
       }
-      return [aliases[name] ?? name, value];
+      return [name === "release_channel" ? "cReleaseChannel" : aliases[name] ?? name, value];
     }));
     if (type === "activities" && !mapped.name) mapped.name = "CRM activity";
     return mapped;
@@ -167,14 +168,16 @@ export class EspoCrmProvider implements CrmProvider {
 
   async archiveEmail(event: EmailHistoryEvent, sender: string, resolveContact: () => Promise<string | null>): Promise<string | null> {
     const key = emailHistoryId(event);
-    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId,parentType");
+    const existing = await this.findByField("Email", this.idempotencyField, key, "id,status,parentId,parentType,cReleaseChannel");
     const status = event.status === "sent" ? "Sent" : "Failed";
+    const channel = normalizeReleaseChannel(event.release_channel);
+    const markChannel = channel && !existing?.cReleaseChannel ? { cReleaseChannel: channel } : {};
     const contactId = existing?.parentId ? null : await resolveContact();
     const parent = contactId ? { parentType: "Contact", parentId: contactId } : {};
     const linkedContact = existing?.parentType === "Contact" && typeof existing.parentId === "string"
       ? existing.parentId
       : contactId;
-    if ((existing?.status === status || existing?.status === "Sent") && !parent.parentId) return linkedContact;
+    if ((existing?.status === status || existing?.status === "Sent") && !parent.parentId && !markChannel.cReleaseChannel) return linkedContact;
 
     const record = {
       [this.idempotencyField]: key,
@@ -194,6 +197,7 @@ export class EspoCrmProvider implements CrmProvider {
         event.provider_message_id && `Provider message ID: ${event.provider_message_id}`,
       ].filter(Boolean).join("\n"),
       ...parent,
+      ...markChannel,
     };
     await this.request("PlatformEmailHistory", {
       method: "POST",

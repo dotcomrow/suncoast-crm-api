@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { entityPropertiesWithOrigin } from "./release-channel.js";
 import { createServer } from "node:http";
 import { config } from "./config.js";
 import { startEmailHistoryConsumer } from "./email-history-worker.js";
@@ -113,7 +114,7 @@ export async function processCommand(command: CrmCommand): Promise<void> {
       const row = existing.rows[0];
       const entity: CrmEntity = {
         id: command.entityId!, type: standardType, provider: command.provider, providerId: row?.provider_id ?? null,
-        properties: { ...(row?.properties ?? {}), ...((command.payload.properties as object | undefined) ?? {}) },
+        properties: entityPropertiesWithOrigin(row?.properties, command.payload.properties as Record<string, unknown> | undefined, command.payload.release_channel),
         associations: { ...(row?.associations ?? {}), ...((command.payload.associations as object | undefined) ?? {}) }, version: Number(row?.version ?? 0) + 1,
         createdAt: row?.created_at ?? new Date().toISOString(), updatedAt: new Date().toISOString()
       };
