@@ -41,6 +41,48 @@ test("EspoCRM adapter updates the existing record on a replay", async (t) => {
   assert.equal(result.providerId, "espo-existing");
 });
 
+test("EspoCRM assigns new Tasks to the integration user when no assignee was supplied", async (t) => {
+  const requests: Array<{ path: string; init?: RequestInit }> = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    requests.push({ path, init });
+    if (path.endsWith("/App/user")) return Response.json({ user: { id: "crm-api-user" } });
+    if (!init?.method) return Response.json({ list: [] });
+    return Response.json({ id: "native-task" }, { status: 201 });
+  });
+
+  const result = await new EspoCrmProvider("key", "https://crm.example.test", "cSuncoastCrmId").create("activities", {
+    ...entity, type: "activities", properties: { subject: "Participation feedback", release_channel: "preview" }
+  });
+
+  assert.equal(result.providerId, "native-task");
+  assert.deepEqual(requests.map(({ path }) => path), ["/api/v1/Task", "/api/v1/App/user", "/api/v1/Task"]);
+  assert.deepEqual(JSON.parse(String(requests[2].init?.body)), {
+    name: "Participation feedback", cReleaseChannel: "preview", assignedUserId: "crm-api-user", cSuncoastCrmId: entity.id
+  });
+});
+
+test("EspoCRM keeps explicit Task assignees and does not assign unowned replays", async (t) => {
+  const responses = [Response.json({ list: [] }), Response.json({ id: "new-task" }),
+    Response.json({ list: [{ id: "existing-task" }] }), Response.json({ id: "existing-task" })];
+  const writes: Array<{ method: string; body: Record<string, unknown> }> = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.doesNotMatch(String(url), /App\/user/);
+    if (init?.method && init.body) writes.push({ method: init.method, body: JSON.parse(String(init.body)) });
+    return responses.shift()!;
+  });
+
+  const provider = new EspoCrmProvider("key", "https://crm.example.test", "cSuncoastCrmId");
+  const task: CrmEntity = { ...entity, type: "activities", properties: { subject: "Assigned task" } };
+  await provider.create("activities", { ...task, properties: { ...task.properties, assignedUserId: "operator" } });
+  await provider.create("activities", task);
+
+  assert.equal(writes[0].method, "POST");
+  assert.equal(writes[0].body.assignedUserId, "operator");
+  assert.equal(writes[1].method, "PUT");
+  assert.equal(writes[1].body.assignedUserId, undefined);
+});
+
 test("EspoCRM adapter maps provider-neutral email confirmation fields", async (t) => {
   let body: Record<string, unknown> = {};
   t.mock.method(globalThis, "fetch", async (_url, init) => {
