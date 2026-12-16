@@ -171,6 +171,7 @@ test("platform email results create native Email history without sending or dupl
       assert.equal(request.searchParams.get("where[0][attribute]"), "cSuncoastCrmId");
       return Response.json({ list: status ? [{ id: "email-1", status }] : [] });
     }
+    assert.equal(request.pathname, "/api/v1/PlatformEmailHistory");
     const record = JSON.parse(String(options.body));
     status = record.status;
     writes.push({ method: options.method, record });
@@ -182,7 +183,7 @@ test("platform email results create native Email history without sending or dupl
   await provider.archiveEmail(event, "sender@example.com");
   await provider.archiveEmail({ ...event, status: "failed" }, "sender@example.com");
 
-  assert.deepEqual(writes.map(({ method, record }) => [method, record.status]), [["POST", "Failed"], ["PUT", "Sent"]]);
+  assert.deepEqual(writes.map(({ method, record }) => [method, record.status]), [["POST", "Failed"], ["POST", "Sent"]]);
   const sent = writes[1]!.record;
   assert.equal(sent.name, event.subject);
   assert.equal(sent.from, "sender@example.com");

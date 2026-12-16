@@ -246,7 +246,7 @@ spec:
                 "CContactEmail":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
                 "Opportunity":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
                 "Task":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"all"},
-                "Email":{"create":"yes","read":"all","edit":"all","delete":"no","stream":"no"}
+                "Email":{"create":"no","read":"all","edit":"no","delete":"no","stream":"no"}
               }'
 
               if [ -z "$role_id" ]; then

@@ -161,7 +161,7 @@ spec:
       labels: { app.kubernetes.io/name: espocrm, app.kubernetes.io/part-of: espocrm }
       annotations:
         linkerd.io/inject: "enabled"
-        platform.suncoast.systems/extension-revision: "purge-handler-module-path-v2"
+        platform.suncoast.systems/extension-revision: "email-history-v1"
     spec:
       securityContext: { fsGroup: 33, seccompProfile: { type: RuntimeDefault } }
       initContainers:
@@ -187,6 +187,20 @@ spec:
           volumeMounts:
             - { name: espocrm-data, mountPath: /espocrm }
             - { name: contact-purge-extension, mountPath: /extension, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false }
+        - name: install-platform-email-history-extension
+          image: busybox:1.37
+          command: ["sh", "-ec"]
+          args:
+            - |
+              backend=/espocrm/custom/Espo/Modules/SuncoastEmailHistory
+              mkdir -p "$backend/Api" "$backend/Resources"
+              cp /extension/module.json "$backend/Resources/module.json"
+              cp /extension/routes.json "$backend/Resources/routes.json"
+              cp /extension/ArchivePlatformEmail.php "$backend/Api/ArchivePlatformEmail.php"
+          volumeMounts:
+            - { name: espocrm-data, mountPath: /espocrm }
+            - { name: platform-email-history-extension, mountPath: /extension, readOnly: true }
           securityContext: { allowPrivilegeEscalation: false }
       containers:
         - name: database-tunnel
@@ -220,6 +234,9 @@ spec:
             - { name: ESPOCRM_DATABASE_USER, value: espocrm_app }
             - { name: ESPOCRM_ADMIN_USERNAME, value: admin }
             - { name: ESPOCRM_SITE_URL, value: "https://espocrm.teleport.app.suncoast.systems" }
+            - name: PLATFORM_EMAIL_FROM
+              valueFrom:
+                configMapKeyRef: { name: suncoast-crm-api, key: PLATFORM_EMAIL_FROM }
             - { name: ESPOCRM_DATABASE_PASSWORD, valueFrom: { secretKeyRef: { name: espocrm-runtime, key: ESPOCRM_DATABASE_PASSWORD } } }
             - { name: ESPOCRM_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: espocrm-runtime, key: ESPOCRM_ADMIN_PASSWORD } } }
             - { name: CONTACT_PURGE_TOKEN, valueFrom: { secretKeyRef: { name: espocrm-runtime, key: CONTACT_PURGE_TOKEN } } }
@@ -249,3 +266,5 @@ spec:
           persistentVolumeClaim: { claimName: espocrm-data }
         - name: contact-purge-extension
           configMap: { name: espocrm-contact-purge-extension }
+        - name: platform-email-history-extension
+          configMap: { name: espocrm-platform-email-history-extension }

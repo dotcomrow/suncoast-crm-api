@@ -53,7 +53,7 @@ required.
 
 The notification flow publishes the SMTP result to `platform.notifications.email-results.v1`. The CRM worker consumes the topic with a dedicated consumer group and records the result in EspoCRM's **Emails** module. When exactly one Contact matches the recipient address, the Email also links to that Contact. The record includes the subject, addresses, attempt time, provider status, and available template and environment references. The body contains an audit summary. Rendered email content, attachments, and confirmation links stay out of the history event.
 
-The EspoCRM API only records `Sent` or `Failed` results. A duplicate event for the same request and recipient reuses the original record. A successful send takes precedence over a failed attempt. If EspoCRM becomes unavailable, the history consumer resumes from Kafka without invoking the mail sender.
+The archive-only EspoCRM endpoint accepts only `Sent` or `Failed` results from the CRM integration, with the configured platform sender. The integration role has read access to native Email records. A duplicate event for the same request and recipient reuses the original record. A successful send takes precedence over a failed attempt. If EspoCRM becomes unavailable, the history consumer resumes from Kafka without invoking the mail sender.
 
 Roll out the notification flow and topic ACLs before enabling `KAFKA_EMAIL_HISTORY_TOPIC` on the CRM worker. The worker reads retained events on first startup. To backfill, publish verified prior delivery results using the same contract and original request IDs. Replaying a history result does not send email. Stripe receipts and other mail sent outside the shared notification flow require a separate delivery source.
 
