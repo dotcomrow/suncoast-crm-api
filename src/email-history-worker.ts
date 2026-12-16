@@ -6,6 +6,7 @@ import { config } from "./config.js";
 import { runConsumerLoop, runKafkaJsConsumerUntilExit } from "./consumer-loop.js";
 import { inTransaction } from "./db.js";
 import { emailHistoryId, emailHistorySchema, type EmailHistoryEvent } from "./email-history.js";
+import { confirmationTemplate, queueHistoryEmailVerification } from "./email-verifications.js";
 import { kafka, publish } from "./kafka.js";
 import { ProviderError, type CrmProvider } from "./providers/provider.js";
 import { providerFor } from "./providers/registry.js";
@@ -94,12 +95,15 @@ export function startEmailHistoryConsumer(): { stop(): Promise<void> } | undefin
             const provider = providerFor(cfg.CRM_PROVIDER);
             if (!provider.archiveEmail) throw new Error("CRM provider cannot archive email");
             let creationFailed = false;
-            await provider.archiveEmail(event.data, cfg.PLATFORM_EMAIL_FROM, async () => {
+            const contactId = await provider.archiveEmail(event.data, cfg.PLATFORM_EMAIL_FROM, async () => {
               const contact = await resolveHistoryContact(client, provider, event.data, heartbeat);
               creationFailed = contact.creationFailed ?? false;
               await heartbeat();
               return contact.id;
             });
+            if (contactId && event.data.event_key !== confirmationTemplate && event.data.template_key !== confirmationTemplate) {
+              await queueHistoryEmailVerification(client, event.data.recipient, contactId);
+            }
             return creationFailed;
           });
           if (creationFailed) await reject("contact-creation-failed");
