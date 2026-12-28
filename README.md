@@ -138,3 +138,9 @@ Required runtime settings include `DATABASE_URL`, Kafka credentials, `CRM_PROVID
 ## GitOps boundary
 
 Repository changes do not deploy themselves. A commit and push update source state; Argo sync and workload health must be verified separately. No production database or cluster mutation should be inferred from local validation.
+
+## License
+
+Original work in this repository is licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+Third-party materials and files with separate license notices retain their own terms.

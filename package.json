@@ -1,6 +1,7 @@
 {
   "name": "suncoast-crm-api",
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "description": "Provider-neutral CRM API with durable Kafka delivery",
